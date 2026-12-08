@@ -1,0 +1,12 @@
+.build/
+build/
+.DS_Store
+*.blend
+*.blend1
+# Downloaded CC0 assets and Blender output (re-create with render/fetch_assets.py and render/render_all.sh)
+render/assets/
+render/out/
+# Pre-rendered room images, downloaded by build.sh from the latest release
+Room/
+legacy/
+build-universal/
