@@ -61,7 +61,9 @@ The lamp glows in the colours of the album. Your record shelf fills itself as yo
 
 ### Turntables, flowers and the bear
 
-<img src="docs/images/options.jpg" alt="The Customize window: photos of the three turntables, four bouquets and the bear's outfits" width="100%">
+<img src="docs/images/companions.jpg" alt="Tulips in the vase, butterflies on the flowers and the turntable, and a happy plush bear wearing headphones" width="100%">
+
+<sub>Tulips in the vase, a bear in headphones who's enjoying the song, and butterflies that came in from the garden.</sub>
 
 ### Dig through your crate
 
