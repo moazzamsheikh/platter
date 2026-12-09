@@ -438,6 +438,8 @@ final class RoomController {
         loadedRoom = room
         r.setSpriteArt(Self.butterflyArt, size: ButterflyFlock.artSize)
         r.spriteVertices = { [weak self] in MainActor.assumeIsolated { self?.butterflyFrame() ?? [] } }
+        butterflies.activeKeys = perchKeys
+        butterflies.mode = r.current.name
         butterflies.setScene(assets: assets, room: room, enabled: settings.butterflies)
         updateButterflyTimer()
         Diagnostics.note(key: "room", "plates loaded from \(folder.path)")
@@ -593,6 +595,8 @@ final class RoomController {
         view \(view.frame) window \(view.window != nil) drawable \(view.drawableSize) paused \(view.isPaused) setNeeds \(view.enableSetNeedsDisplay)
         layer \(String(describing: view.layer)) hidden \(view.isHidden) superview \(view.superview?.frame ?? .zero)
         draws \(renderer.drawCount) missed \(renderer.missedDrawables) animating \(model.animating)
+        room \(loadedRoom?.rawValue ?? "-") visible \(visible) flutter \(flutter) butterflies \(butterflies.active) moving \(butterflies.isMoving)
+        \(butterflies.debugDescription)
         """
         try? info.write(to: url.deletingPathExtension().appendingPathExtension("txt"), atomically: true, encoding: .utf8)
     }
