@@ -5,9 +5,14 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 API = "https://api.polyhaven.com/files/"
 UA = {"User-Agent": "platter-render-script"}
 
-MODELS = ["modern_wooden_cabinet", "potted_plant_02", "ceramic_vase_03", "hanging_picture_frame_02", "brass_candleholders"]
-TEXTURES = ["painted_plaster_wall", "walnut_veneer", "black_walnut_veneer_01", "rough_linen", "wood_floor", "oak_veneer_01"]
-HDRIS = ["lythwood_room"]
+MODELS = ["modern_wooden_cabinet", "potted_plant_02", "ceramic_vase_03", "hanging_picture_frame_02", "brass_candleholders",
+          # Vintage Den
+          "ClassicConsole_01", "fancy_picture_frame_01", "mantel_clock_01", "wooden_crate_02",
+          # Garden Studio
+          "potted_plant_01", "potted_plant_04", "fern_02", "wicker_basket_01"]
+TEXTURES = ["painted_plaster_wall", "walnut_veneer", "black_walnut_veneer_01", "rough_linen", "wood_floor", "oak_veneer_01",
+            "dark_paneled_wood", "quatrefoil_jacquard_fabric"]
+HDRIS = ["lythwood_room", "borghese_gardens"]
 
 def get(url, dest):
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
@@ -41,4 +46,7 @@ for t in TEXTURES:
 for h in HDRIS:
     print("hdri", h)
     get(files(h)["hdri"]["2k"]["hdr"]["url"], os.path.join(ROOT, "hdri", f"{h}.hdr"))
+# The garden is seen through the window, so it needs a sharp version too (110 MB).
+print("hdri borghese_gardens 8k")
+get(files("borghese_gardens")["hdri"]["8k"]["hdr"]["url"], os.path.join(ROOT, "hdri", "borghese_gardens_8k.hdr"))
 print("done")

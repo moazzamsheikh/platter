@@ -114,12 +114,95 @@ for m in MODES:
     ref = load(f"preview_{m}.png")[..., :3]
     print("LUT check", m, "mean abs error", float(np.abs(approx - ref).mean()))
 
+# ---------------------------------------------------------------- patches, sprites and camera geometry
+geo_files = sorted(f for f in os.listdir(SRC) if f.startswith("geometry_") and f.endswith(".json"))
+geometry = json.load(open(os.path.join(SRC, geo_files[0]))) if geo_files else None
+# Jobs can be rendered in separate runs: gather what every mode's file knows.
+for f in geo_files[1:]:
+    g = json.load(open(os.path.join(SRC, f)))
+    for k in ("styles", "perches", "layers", "sprites"):
+        geometry[k] = {**(g.get(k) or {}), **(geometry.get(k) or {})}
+layers_meta, sprites_meta = {}, {}
+
+def lum(c):
+    return c[..., 0] * 0.2126 + c[..., 1] * 0.7152 + c[..., 2] * 0.0722
+
+if geometry:
+    for name, info in geometry["layers"].items():
+        modes = [m for m in MODES if os.path.exists(os.path.join(SRC, f"{name}_plate_{m}_0001.exr"))]
+        if not modes:
+            continue
+        d = load(f"{name}_dyn_0001.exr")
+        write_png(os.path.join(DST, f"{name}_uvid.png"), d[..., :3], 16)
+        write_png(os.path.join(DST, f"{name}_mask.png"), d[..., 3], 8)
+        write_png(os.path.join(DST, f"{name}_click.png"), load(f"{name}_click_0001.exr")[..., 0], 8)
+        for m in modes:
+            plate = load(f"{name}_plate_{m}_0001.exr")[..., :3]
+            light = load(f"{name}_light_{m}_0001.exr")[..., :3]
+            lamp = load(f"{name}_lamp_{m}_0001.exr")[..., :3]
+            write_png(os.path.join(DST, f"{name}_light_{m}.png"), log_encode(light), 16)
+            # Surfaces rendered in a colour (not white) reflect light x colour; the rest is reflection.
+            albedo = np.ones_like(light)
+            ids = np.round(d[..., 2] / np.maximum(d[..., 3], 1e-6) * 255)
+            for k, col in (geometry.get("albedo") or {}).items():
+                albedo[(ids == int(k)) & (d[..., 3] > 0.01)] = col
+            write_png(os.path.join(DST, f"{name}_gloss_{m}.png"), log_encode(np.maximum(plate - light * albedo, 0)), 16)
+            share = np.clip(lum(np.maximum(lamp, 0)) / np.maximum(lum(plate), 1e-6), 0, 1)
+            enc = np.clip((np.log2(np.maximum(plate, 2.0 ** -12)) + 12.0) / 16.0, 0, 1)
+            write_png(os.path.join(DST, f"{name}_tint_{m}.png"), np.concatenate([enc, share[..., None]], axis=2), 8)
+            shutil.copy(os.path.join(SRC, f"{name}_preview_{m}.png"), os.path.join(DST, f"{name}_base_{m}.png"))
+        h, w = d.shape[:2]
+        layers_meta[name] = dict(info, width=int(w), height=int(h), modes=modes)
+
+    for name, info in geometry["sprites"].items():
+        modes = [m for m in MODES if os.path.exists(os.path.join(SRC, f"{name}_with_{m}_0001.exr"))]
+        if not modes:
+            continue
+        a = np.clip(load(f"{name}_alpha_0001.exr")[..., 0], 0, 1)
+        h, w = a.shape
+        # Fade the shadow out towards the crop's edges so it never ends in a visible line.
+        yy, xx = np.mgrid[0:h, 0:w]
+        edge = np.minimum(np.minimum(xx, w - 1 - xx) / (0.08 * w), np.minimum(yy, h - 1 - yy) / (0.08 * h))
+        edge = np.clip(edge, 0, 1)
+        for m in modes:
+            withA = np.maximum(load(f"{name}_with_{m}_0001.exr")[..., :3], 0)
+            without = np.maximum(load(f"{name}_without_{m}_0001.exr")[..., :3], 0)
+            lamp = np.maximum(load(f"{name}_with_lamp_{m}_0001.exr")[..., :3], 0)
+            # Shadow (and reflection) of the arm on what's behind it: a ratio of light, measured off the arm
+            # and spread into the arm's own pixels so its edges can be separated cleanly.
+            s = np.clip(lum(withA) / np.maximum(lum(without), 1e-5), 0, 2)
+            known = a < 0.02
+            s[~known] = 1
+            for _ in range(24):
+                if known.all():
+                    break
+                acc = np.zeros_like(s); cnt = np.zeros_like(s)
+                for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                    acc += np.roll(np.where(known, s, 0), (dy, dx), (0, 1))
+                    cnt += np.roll(known.astype(float), (dy, dx), (0, 1))
+                grow = (~known) & (cnt > 0)
+                s[grow] = acc[grow] / cnt[grow]
+                known = known | grow
+            s = 1 + (s - 1) * edge
+            # The arm's own colour, with the background behind its soft edges taken out.
+            col = (withA - (1 - a)[..., None] * without * s[..., None]) / np.maximum(a, 1e-3)[..., None]
+            col = np.where((a > 0.004)[..., None], np.maximum(col, 0), 0)
+            share = np.clip(lum(lamp) / np.maximum(lum(withA), 1e-6), 0, 1)
+            write_png(os.path.join(DST, f"{name}_color_{m}.png"), log_encode(col), 16)
+            write_png(os.path.join(DST, f"{name}_as_{m}.png"), np.stack([a, share, s / 2], axis=2), 8)
+            print("sprite", name, m, "shadow min", float(s.min()), "median", float(np.median(s)))
+        sprites_meta[name] = dict(info, width=int(w), height=int(h), modes=modes)
+
+
 meta = {
     "width": int(W), "height": int(H),
     "crop": [int(x0), int(y0), int(x1 - x0), int(y1 - y0)],
     "log": [LOG_LO, LOG_HI],
     "lut": {"size": N, "lo": -12.0, "hi": 4.0},
     "modes": MODES,
+    "layers": layers_meta,
+    "sprites": sprites_meta,
+    "geometry": {k: geometry.get(k) for k in ("P", "turntable", "arm", "styles", "perches")} if geometry else None,
 }
 json.dump(meta, open(os.path.join(DST, "meta.json"), "w"), indent=2)
 print("PACKED", meta)

@@ -402,6 +402,30 @@ final class NowPlayingModel: ObservableObject {
         send("playpause", to: source)
     }
 
+    /// Moves the playhead (seconds), and starts playing when `play` is set (dropping the needle on the record).
+    func seek(to seconds: Double, play: Bool = false) {
+        guard var s = snapshot else { return }
+        let t = max(0, min(seconds, max(0, s.duration - 1)))
+        s.position = t
+        if play { s.state = .playing }
+        snapshot = s
+        positionDate = Date()
+        updateSpin()
+        let pos = String(format: "%.2f", t)
+        send("set player position to \(pos)" + (play ? "\nplay" : ""), to: s.source, block: true)
+    }
+
+    /// Pauses (if playing) without toggling.
+    func pause() {
+        guard var s = snapshot, s.state == .playing else { return }
+        s.position = position(at: Date())
+        s.state = .paused
+        snapshot = s
+        positionDate = Date()
+        updateSpin()
+        send("pause", to: s.source)
+    }
+
     func next() { if let s = snapshot?.source { send("next track", to: s) } }
     func previous() { if let s = snapshot?.source { send("previous track", to: s) } }
 
@@ -427,9 +451,11 @@ final class NowPlayingModel: ObservableObject {
         }
     }
 
-    private func send(_ command: String, to source: PlayerSource) {
+    private func send(_ command: String, to source: PlayerSource, block: Bool = false) {
+        let script = block ? "tell application id \"\(source.bundleID)\"\n\(command)\nend tell"
+                           : Scripts.command(command, for: source)
         Task {
-            _ = await runner.run(Scripts.command(command, for: source))
+            _ = await runner.run(script)
             try? await Task.sleep(nanoseconds: 300_000_000)
             refresh()
         }

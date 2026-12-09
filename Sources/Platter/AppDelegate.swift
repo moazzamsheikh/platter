@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         buildPanel()
         roomController = RoomController(model: model, library: library, settings: settings)
         roomController.onOpenShelf = { [weak self] in self?.shelfBrowser.show() }
+        CustomizeWindow.shared.images.source = { [weak self] in self?.roomController.thumbnail(for: $0) }
         buildStatusItem()
         model.start()
 
@@ -191,8 +192,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Scene", SceneMode.allCases, current: settings.scene, #selector(setScene(_:))) { $0.title })
         menu.addItem(item(settings.hidden ? "Show Platter" : "Hide Platter", #selector(toggleHidden)))
         if settings.scene == .room {
+            let rooms = submenu("Room", RoomStyle.allCases, current: settings.room, #selector(setRoom(_:))) { $0.title }
+            rooms.submenu?.autoenablesItems = false
+            for it in rooms.submenu?.items ?? [] {
+                it.isEnabled = PlateAssets.hasRoom(it.representedObject as? String ?? "")
+            }
+            menu.addItem(rooms)
+            menu.addItem(item("Customize Room…", #selector(openCustomize)))
+            menu.addItem(.separator())
             menu.addItem(submenu("Lighting", RoomLighting.allCases, current: settings.lighting, #selector(setLighting(_:))) { $0.title })
+            menu.addItem(toggle("Lamp On", settings.lampOn, #selector(toggleLamp)))
             menu.addItem(submenu("Match Light to Album", RoomMood.allCases, current: settings.roomMood, #selector(setMood(_:))) { $0.title })
+            menu.addItem(submenu("Turntable", TurntableStyle.allCases, current: settings.turntable, #selector(setTurntable(_:))) { $0.title })
+            menu.addItem(submenu("Flowers", Flowers.allCases, current: settings.flowers, #selector(setFlowers(_:))) { $0.title })
+            menu.addItem(submenu("Bear", CompanionOutfit.allCases, current: settings.outfit, #selector(setOutfit(_:))) { $0.title })
+            if settings.room.butterflies {
+                menu.addItem(toggle("Butterflies", settings.butterflies, #selector(toggleButterflies)))
+            }
             menu.addItem(toggle("Show Now Playing Caption", settings.roomCaption, #selector(toggleCaption)))
             menu.addItem(toggle("Clickable Room (covers desktop icons)", settings.roomInteractive, #selector(toggleInteractive)))
             menu.addItem(toggle("Smooth Animation (60 fps)", settings.roomSmooth, #selector(toggleSmooth)))
@@ -255,6 +271,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func setLighting(_ sender: NSMenuItem) {
         if let v = RoomLighting(rawValue: sender.representedObject as? String ?? "") { settings.lighting = v }
+    }
+
+    @objc private func toggleLamp() { settings.lampOn.toggle() }
+
+    @objc private func setRoom(_ sender: NSMenuItem) {
+        if let v = RoomStyle(rawValue: sender.representedObject as? String ?? "") { settings.room = v }
+    }
+
+    @objc private func toggleButterflies() { settings.butterflies.toggle() }
+
+    @objc private func openCustomize() {
+        CustomizeWindow.shared.show(settings: settings)
+    }
+
+    @objc private func setTurntable(_ sender: NSMenuItem) {
+        if let v = TurntableStyle(rawValue: sender.representedObject as? String ?? "") { settings.turntable = v }
+    }
+
+    @objc private func setFlowers(_ sender: NSMenuItem) {
+        if let v = Flowers(rawValue: sender.representedObject as? String ?? "") { settings.flowers = v }
+    }
+
+    @objc private func setOutfit(_ sender: NSMenuItem) {
+        if let v = CompanionOutfit(rawValue: sender.representedObject as? String ?? "") { settings.outfit = v }
     }
 
     @objc private func setMood(_ sender: NSMenuItem) {

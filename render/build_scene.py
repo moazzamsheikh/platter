@@ -22,6 +22,7 @@ SAMPLES = int(arg("--samples", "32"))
 OUT = os.path.abspath(arg("--out", "out/preview"))
 PASSES = "--passes" in ARGS
 LUT = "--lut" in ARGS
+ROOM = arg("--room", "studio")          # studio | den | garden (rooms.py re-dresses the studio)
 SAVE_BLEND = "--blend" in ARGS
 HERE = os.path.dirname(os.path.abspath(__file__))
 A = os.path.join(HERE, "assets")
@@ -392,7 +393,7 @@ box("card_back", (0.104, 0.0012, 0.072), (0, 0.0007, 0.036), paper, parent=card_
 plane("card_face", 0.102, 0.07, (0, -0.0001, 0.036), dynamic("card_dyn", CARD, 0.7), rot=(math.radians(90), 0, 0), parent=card_root)
 
 # Recently played stack
-STK = empty("stack", (0.56, -0.03, TOP), (0, 0, math.radians(-7)))
+STK = empty("stack", (0.75, -0.03, TOP), (0, 0, math.radians(-7)))
 for k, slot in enumerate(reversed(STACK)):
     sleeve(f"stack{k}", slot, STK, (random.uniform(-0.008, 0.008), random.uniform(-0.008, 0.008), k * 0.0042),
            (0, 0, math.radians(random.uniform(-6, 6))), flat=True)
@@ -441,6 +442,9 @@ import_model("potted_plant_02", (1.68, -0.05, 0), rot_z=math.radians(200))
 # Lamp cable down the back
 box("lamp_cable", (0.004, 0.004, TOP), (1.06, WALL_Y - 0.01, TOP / 2), cable)
 
+# Flowers for the vase and the plush companion (all hidden until a job shows one)
+exec(open(os.path.join(HERE, "props.py")).read())
+
 # ----------------------------------------------------------------------------- lights
 
 world = bpy.data.worlds.new("world")
@@ -487,8 +491,9 @@ if MODE == "day":
     sun_data.color = (1.0, 0.96, 0.9)
     sun_data.angle = math.radians(2.5)
     aim(sun, (1.0, 0.75, -0.75))
-    bulb_light.energy = 0
-    emissive(bulb, (1, 1, 1), 0)
+    bulb_light.energy = 12
+    bulb_light.color = (1.0, 0.74, 0.48)
+    emissive(bulb, (1, 0.78, 0.5), 8)
     sky_data.energy = 900
     sky_data.color = (0.9, 0.95, 1.0)
 elif MODE == "golden":
@@ -513,6 +518,9 @@ else:  # night
     emissive(bulb, (1, 0.72, 0.42), 12)
     sky_data.energy = 18
     sky_data.color = (0.5, 0.6, 1.0)
+
+if ROOM != "studio":
+    exec(open(os.path.join(HERE, "rooms.py")).read())
 
 # ----------------------------------------------------------------------------- camera
 
@@ -572,13 +580,23 @@ for name, kind in (("dyn", "COLOR"), ("mask", "VALUE"), ("click", "VALUE")):
 
 # ----------------------------------------------------------------------------- outputs
 
+JOBS = (arg("--jobs") or ("base" if PASSES else "")).split(",")
+JOBS = [j for j in JOBS if j]
+DENSITY = float(arg("--density", "2"))     # pixel density of patches and sprites (for zooming in)
+SPRITE_DENSITY = float(arg("--sprite-density", str(DENSITY)))   # arm and lid cut-outs
+PATCH_SAMPLES = int(arg("--patch-samples", str(SAMPLES)))       # everything but the base
+W_FULL, H_FULL = RES, int(RES * 10 / 16)
+EV = 2 ** EXPOSURE.get(MODE, 0)
 scene.use_nodes = True
 tree = scene.node_tree
-for n in list(tree.nodes):
-    tree.nodes.remove(n)
-rl = tree.nodes.new("CompositorNodeRLayers")
-comp = tree.nodes.new("CompositorNodeComposite")
-tree.links.new(rl.outputs["Image"], comp.inputs["Image"])
+
+def reset_outputs():
+    for n in list(tree.nodes):
+        tree.nodes.remove(n)
+    rl = tree.nodes.new("CompositorNodeRLayers")
+    comp = tree.nodes.new("CompositorNodeComposite")
+    tree.links.new(rl.outputs["Image"], comp.inputs["Image"])
+    return rl
 
 def file_out(name, socket, fmt="OPEN_EXR", depth="16", codec="ZIP", mode="RGB"):
     fo = tree.nodes.new("CompositorNodeOutputFile")
@@ -591,43 +609,306 @@ def file_out(name, socket, fmt="OPEN_EXR", depth="16", codec="ZIP", mode="RGB"):
     fo.file_slots[0].path = name + "_"
     tree.links.new(socket, fo.inputs[0])
 
-if PASSES:
-    ev = 2 ** EXPOSURE.get(MODE, 0)
-    def scaled(socket):
-        m = tree.nodes.new("CompositorNodeMixRGB")
-        m.blend_type = "MULTIPLY"
-        m.inputs["Fac"].default_value = 1
-        m.inputs[2].default_value = (ev, ev, ev, 1)
-        tree.links.new(socket, m.inputs[1])
-        return m.outputs["Image"]
-    file_out(f"plate_{MODE}", scaled(rl.outputs["Image"]))
+def scaled(socket):
+    m = tree.nodes.new("CompositorNodeMixRGB")
+    m.blend_type = "MULTIPLY"
+    m.inputs["Fac"].default_value = 1
+    m.inputs[2].default_value = (EV, EV, EV, 1)
+    tree.links.new(socket, m.inputs[1])
+    return m.outputs["Image"]
+
+def denoised(rl, socket, albedo=True):
+    dn = tree.nodes.new("CompositorNodeDenoise")
+    dn.prefilter = "ACCURATE"
+    tree.links.new(socket, dn.inputs["Image"])
+    tree.links.new(rl.outputs["Denoising Normal"], dn.inputs["Normal"])
+    if albedo:
+        tree.links.new(rl.outputs["Denoising Albedo"], dn.inputs["Albedo"])
+    return dn.outputs["Image"]
+
+def plate_outputs(prefix):
+    """The full set of layers the app needs for a region: image, diffuse light, lamp light, art tags, click ids."""
+    rl = reset_outputs()
+    file_out(f"{prefix}plate_{MODE}", scaled(rl.outputs["Image"]))
     add = tree.nodes.new("CompositorNodeMixRGB")
     add.blend_type = "ADD"
     add.inputs["Fac"].default_value = 1
     tree.links.new(rl.outputs["DiffDir"], add.inputs[1])
     tree.links.new(rl.outputs["DiffInd"], add.inputs[2])
-    dn = tree.nodes.new("CompositorNodeDenoise")
-    dn.prefilter = "ACCURATE"
-    tree.links.new(add.outputs["Image"], dn.inputs["Image"])
-    tree.links.new(rl.outputs["Denoising Normal"], dn.inputs["Normal"])
-    file_out(f"light_{MODE}", scaled(dn.outputs["Image"]))
-    # Everything the lamp lights (wall glow, shade, reflections), denoised.
-    dl = tree.nodes.new("CompositorNodeDenoise")
-    dl.prefilter = "ACCURATE"
-    tree.links.new(rl.outputs["Combined_lamp"], dl.inputs["Image"])
-    tree.links.new(rl.outputs["Denoising Normal"], dl.inputs["Normal"])
-    tree.links.new(rl.outputs["Denoising Albedo"], dl.inputs["Albedo"])
-    file_out(f"lamp_{MODE}", scaled(dl.outputs["Image"]))
-    # Geometry passes (same for every mode): dyn = (u, v, slot, mask), click id.
+    file_out(f"{prefix}light_{MODE}", scaled(denoised(rl, add.outputs["Image"], albedo=False)))
+    file_out(f"{prefix}lamp_{MODE}", scaled(denoised(rl, rl.outputs["Combined_lamp"])))
     sa = tree.nodes.new("CompositorNodeSetAlpha")
     sa.mode = "REPLACE_ALPHA"
     tree.links.new(rl.outputs["dyn"], sa.inputs["Image"])
     tree.links.new(rl.outputs["mask"], sa.inputs["Alpha"])
-    file_out("dyn", sa.outputs["Image"], depth="32", mode="RGBA")
-    file_out("click", rl.outputs["click"], depth="32", mode="BW")
+    file_out(f"{prefix}dyn", sa.outputs["Image"], depth="32", mode="RGBA")
+    file_out(f"{prefix}click", rl.outputs["click"], depth="32", mode="BW")
 
-scene.render.filepath = os.path.join(OUT, f"preview_{MODE}.png")
-scene.render.image_settings.file_format = "PNG"
+def sprite_outputs(prefix):
+    """A crop of the full image and the lamp's share of its light."""
+    rl = reset_outputs()
+    file_out(f"{prefix}_{MODE}", scaled(rl.outputs["Image"]))
+    file_out(f"{prefix}_lamp_{MODE}", scaled(denoised(rl, rl.outputs["Combined_lamp"])))
+
+# --- camera geometry, so the app can move objects in perspective (e.g. the tonearm)
+from bpy_extras.object_utils import world_to_camera_view
+
+def camera_matrix():
+    """3x4 projection from world to full-frame image pixels (origin top-left, y down)."""
+    bpy.context.view_layer.update()
+    f = cam_data.lens * W_FULL / cam_data.sensor_width
+    K = [[f, 0, W_FULL / 2 - cam_data.shift_x * W_FULL], [0, f, H_FULL / 2 + cam_data.shift_y * W_FULL], [0, 0, 1]]
+    loc, rot = cam.matrix_world.decompose()[0:2]
+    R = rot.to_matrix().transposed()
+    T = -(R @ loc)
+    flip = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]
+    Rc = [[sum(flip[i][k] * R[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    Tc = [sum(flip[i][k] * T[k] for k in range(3)) for i in range(3)]
+    RT = [Rc[i] + [Tc[i]] for i in range(3)]
+    return [[sum(K[i][k] * RT[k][j] for k in range(3)) for j in range(4)] for i in range(3)]
+
+def descendants(obj):
+    out = [obj]
+    for c in obj.children:
+        out += descendants(c)
+    return out
+
+def screen_bounds(objs, margin):
+    """Normalised (x0, y0, x1, y1) with origin bottom-left, as Blender's render border wants."""
+    bpy.context.view_layer.update()
+    xs, ys = [], []
+    for o in objs:
+        if o.type != "MESH":
+            continue
+        for c in o.bound_box:
+            v = world_to_camera_view(scene, cam, o.matrix_world @ Vector(c))
+            xs.append(v.x); ys.append(v.y)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    mx, my = (x1 - x0) * margin, (y1 - y0) * margin
+    return max(0, x0 - mx), max(0, y0 - my), min(1, x1 + mx), min(1, y1 + my)
+
+def set_border(b, density=None):
+    """Pixel-aligned border at the patch density. Returns the rect as (x, y, w, h), top-left origin, normalised."""
+    density = density or DENSITY
+    We, He = round(W_FULL * density), round(H_FULL * density)
+    px0, px1 = math.floor(b[0] * We), math.ceil(b[2] * We)
+    py0, py1 = math.floor(b[1] * He), math.ceil(b[3] * He)
+    r = scene.render
+    r.resolution_percentage = int(round(density * 100))
+    r.use_border, r.use_crop_to_border = True, True
+    r.border_min_x, r.border_max_x = px0 / We, px1 / We
+    r.border_min_y, r.border_max_y = py0 / He, py1 / He
+    return [px0 / We, 1 - py1 / He, (px1 - px0) / We, (py1 - py0) / He]
+
+def clear_border():
+    r = scene.render
+    r.use_border = r.use_crop_to_border = False
+    r.resolution_percentage = 100
+
+def render_still(path):
+    scene.render.filepath = path
+    scene.render.image_settings.file_format = "PNG"
+    bpy.ops.render.render(write_still=True)
+
+# Turntable styles. The modern one is built above; more come from turntables.py (with --styles).
+STYLES = {"modern": dict(root=TT, arm=arm, piv=PIV, pc=PC, arm_z=DECK + 0.038, arm_len=0.228,
+                         rest_pos=(PIV[0] + 0.005, PIV[1] - 0.17), r_lead=0.146, r_end=0.064, arm_default=148, lid=None)}
+if "--styles" in ARGS:
+    exec(open(os.path.join(HERE, "turntables.py")).read())
+
+# Tonearm angles (degrees about the turntable's vertical axis; local +Y points along the arm).
+ARM_LIFT = 2.2
+
+def arm_yaw_for_radius(st, r):
+    best = None
+    for i in range(0, 1200):
+        yaw = 100 + i * 0.1
+        a = math.radians(yaw)
+        sx, sy = st["piv"][0] - st["arm_len"] * math.sin(a), st["piv"][1] + st["arm_len"] * math.cos(a)
+        d = abs(math.hypot(sx - st["pc"][0], sy - st["pc"][1]) - r)
+        if best is None or d < best[0]:
+            best = (d, yaw)
+    return best[1]
+
+def arm_info(st):
+    rp, pv = st["rest_pos"], st["piv"]
+    return {"pivot": [pv[0], pv[1], st["arm_z"]], "length": st["arm_len"],
+            "rest": math.degrees(math.atan2(-(rp[0] - pv[0]), rp[1] - pv[1])) % 360,
+            "lead": arm_yaw_for_radius(st, st["r_lead"]), "end": arm_yaw_for_radius(st, st["r_end"]),
+            "lift": ARM_LIFT, "center": [st["pc"][0], st["pc"][1]], "rLead": st["r_lead"], "rEnd": st["r_end"]}
+
+for st in STYLES.values():
+    st["info"] = arm_info(st)
+arm_parts = descendants(arm)
+
+def show_style(name, hide_arm=False, hide_lid=False):
+    """Only this turntable renders (name None: none of them)."""
+    for n, st in STYLES.items():
+        for o in descendants(st["root"]):
+            o.hide_render = n != name
+    st = STYLES.get(name)
+    if st and hide_arm:
+        for o in descendants(st["arm"]):
+            o.hide_render = True
+    if st and hide_lid and st["lid"]:
+        for o in descendants(st["lid"]["hinge"]):
+            o.hide_render = True
+
+def cutout(prefix, parts, rect):
+    """Renders the crop with `parts`, without them, and their coverage alone (see pack_plates.py)."""
+    sprite_outputs(f"{prefix}_with")
+    render_still(os.path.join(OUT, f"{prefix}_preview_{MODE}.png"))
+    hidden = [o for o in parts if not o.hide_render]
+    for o in hidden:
+        o.hide_render = True
+    rl = reset_outputs()
+    file_out(f"{prefix}_without_{MODE}", scaled(rl.outputs["Image"]))
+    bpy.ops.render.render()
+    for o in hidden:
+        o.hide_render = False
+    others = [o for o in scene.objects if o.type in ("MESH", "CURVE") and o not in parts]
+    for o in others:
+        o.is_holdout = True
+    scene.render.film_transparent = True
+    cy.samples, cy.use_denoising = 16, False
+    rl = reset_outputs()
+    file_out(f"{prefix}_alpha", rl.outputs["Alpha"], mode="BW")
+    bpy.ops.render.render()
+    cy.samples, cy.use_denoising = PATCH_SAMPLES, True
+    for o in others:
+        o.is_holdout = False
+    scene.render.film_transparent = False
+
+def lid_info(st):
+    lid = st["lid"]
+    if not lid:
+        return None
+    return {"hinge": list(lid["hinge_pos"]), "open": lid["open"], "angles": lid["angles"], "planeZ": lid["plane_z"]}
+
+# Where butterflies can land (world points; the app projects them with P).
+PERCH_LOCAL = {"modern": [(-0.205, -0.15, 0.074), (0.215, 0.05, 0.078)], "suitcase": [(-0.19, -0.14, 0.097)],
+               "vintage": [(-0.215, -0.165, 0.097), (0.2, 0.15, 0.097)]}
+
+def perch_points():
+    bpy.context.view_layer.update()
+    W = lambda o, p: list(o.matrix_world @ Vector(p))
+    out = {"lamp": [W(LAMP, (-0.11, -0.09, 0.47)), W(LAMP, (-0.02, -0.145, 0.47))],
+           "stack": [W(STK, (0.03, -0.05, 0.017))],
+           "stand": [W(STAND, (0.07, 0.035, 0.33))],
+           "shelf": [[0.05, WALL_Y - 0.2, SHELF_Z + 0.314], [-0.2, WALL_Y - 0.2, SHELF_Z + 0.314]]}
+    head = bpy.data.objects.get("bear_head")
+    if head:
+        out["bear"] = [list(head.matrix_world @ Vector((0, 0, 1.0)))]
+    for kind, pts in HEADS.items():
+        out[f"vase_{kind}"] = pts
+    for name, st in STYLES.items():
+        out[f"tt_{name}"] = [W(st["root"], p) for p in PERCH_LOCAL.get(name, [])]
+    if "GARDEN_ENTRY" in globals():
+        out["entry"] = [list(GARDEN_ENTRY)]
+    return out
+
+geometry = {
+    "perches": perch_points(),
+    "width": W_FULL, "height": H_FULL, "P": camera_matrix(),
+    "turntable": [list(r) for r in TT.matrix_world],
+    "arm": STYLES["modern"]["info"],
+    "styles": {n: {"turntable": [list(r) for r in st["root"].matrix_world], "arm": st["info"], "lid": lid_info(st)}
+               for n, st in STYLES.items()},
+    "layers": {}, "sprites": {},
+    "albedo": {str(k): v for k, v in ALBEDO.items()},
+}
+
+for job in JOBS:
+    cy.samples = SAMPLES if job == "base" else PATCH_SAMPLES
+    if job == "base":
+        # The room without the turntable: the app draws the chosen turntable (tt_ job) and its arm (arm_ job).
+        clear_border()
+        show_style(None)
+        plate_outputs("")
+        render_still(os.path.join(OUT, f"preview_{MODE}.png"))
+        show_style("modern")
+    elif job.startswith("tt_"):
+        # The turntable without its arm or lid (the app draws those), at patch density for zooming in.
+        name = job[3:]
+        st = STYLES.get(name)
+        if not st:
+            print("JOB SKIPPED (unknown turntable)", job)
+            continue
+        rect = set_border(screen_bounds(descendants(st["root"]), 0.25))
+        show_style(name, hide_arm=True, hide_lid=True)
+        plate_outputs(f"{job}_")
+        render_still(os.path.join(OUT, f"{job}_preview_{MODE}.png"))
+        show_style("modern")
+        geometry["layers"][job] = {"rect": rect, "density": DENSITY}
+    elif job.startswith("arm_"):
+        # The arm on its own, at the rest, lead-in and run-out angles, with its exact shadow.
+        name = job[4:]
+        st = STYLES.get(name)
+        if not st:
+            print("JOB SKIPPED (unknown turntable)", job)
+            continue
+        show_style(name, hide_lid=True)
+        parts = descendants(st["arm"])
+        info = st["info"]
+        for tag, yaw in (("rest", info["rest"]), ("lead", info["lead"]), ("end", info["end"])):
+            st["arm"].rotation_euler = (0, 0, math.radians(yaw))
+            rect = set_border(screen_bounds(parts, 0.35), density=SPRITE_DENSITY)
+            cutout(f"{job}_{tag}", parts, rect)
+            geometry["sprites"][f"{job}_{tag}"] = {"rect": rect, "yaw": yaw, "density": SPRITE_DENSITY}
+        st["arm"].rotation_euler = (0, 0, math.radians(st["arm_default"]))
+        show_style("modern")
+    elif job.startswith("lid_"):
+        # A hinged lid at a few angles; the app turns the nearest ones about the hinge.
+        name = job[4:]
+        st = STYLES.get(name)
+        if not st or not st["lid"]:
+            print("JOB SKIPPED (no lid)", job)
+            continue
+        show_style(name)
+        st["arm"].rotation_euler = (0, 0, math.radians(st["info"]["rest"]))
+        hinge = st["lid"]["hinge"]
+        parts = descendants(hinge)
+        for k, ang in enumerate(st["lid"]["angles"]):
+            hinge.rotation_euler = (-math.radians(ang), 0, 0)
+            rect = set_border(screen_bounds(parts, 0.3), density=SPRITE_DENSITY)
+            cutout(f"{job}_{k}", parts, rect)
+            geometry["sprites"][f"{job}_{k}"] = {"rect": rect, "yaw": ang, "density": SPRITE_DENSITY}
+        hinge.rotation_euler = (0, 0, 0)
+        st["arm"].rotation_euler = (0, 0, math.radians(st["arm_default"]))
+        show_style("modern")
+    elif job.startswith("vase_") or job.startswith("bear_"):
+        # A variant shown in place: flowers in the vase, or the bear in one outfit. Rendered at the room's own
+        # density (nobody zooms in on these) with a margin for shadows and bounce light.
+        kind = job.split("_", 1)[1]
+        shown = (BOUQUETS.get(kind, []) if job.startswith("vase_") else BEAR_PARTS + OUTFITS.get(kind, []))
+        if not shown:
+            print("JOB SKIPPED (unknown variant)", job)
+            continue
+        for o in shown + list(o.parent for o in shown if o.parent):
+            o.hide_render = False
+        show_style(None)
+        bounds_objs = [o for o in shown if o.type == "MESH"]
+        rect = set_border(screen_bounds(bounds_objs, 0.12 if job.startswith("vase_") else 0.3), density=1.0)
+        plate_outputs(f"{job}_")
+        render_still(os.path.join(OUT, f"{job}_preview_{MODE}.png"))
+        for o in shown:
+            o.hide_render = True
+        show_style("modern")
+        geometry["layers"][job] = {"rect": rect, "density": 1.0}
+    print("JOB DONE", job, MODE)
+
+if JOBS:
+    import json
+    clear_border()
+    # Keep the layers and sprites of earlier runs (jobs can be rendered separately).
+    gpath = os.path.join(OUT, f"geometry_{MODE}.json")
+    if os.path.exists(gpath):
+        old = json.load(open(gpath))
+        geometry["layers"] = {**old.get("layers", {}), **geometry["layers"]}
+        geometry["sprites"] = {**old.get("sprites", {}), **geometry["sprites"]}
+        geometry["styles"] = {**old.get("styles", {}), **geometry["styles"]}
+        geometry["perches"] = {**old.get("perches", {}), **geometry["perches"]}
+    json.dump(geometry, open(gpath, "w"), indent=1)
 
 if SAVE_BLEND:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, f"room_{MODE}.blend"))
@@ -649,6 +930,19 @@ if LUT:
     scene.view_settings.exposure = 0
     img.save_render(os.path.join(OUT, "lut.png"), scene=scene)
     print("LUT written")
-else:
-    bpy.ops.render.render(write_still=True)
+elif not JOBS:
+    # --preview-style suitcase --preview-props vase_tulip,bear_beanie: look at a combination in one still.
+    if arg("--preview-style"):
+        show_style(arg("--preview-style"))
+        lid = STYLES[arg("--preview-style")]["lid"]
+        if lid:
+            lid["hinge"].rotation_euler = (-math.radians(lid["open"]), 0, 0)
+    for prop in (arg("--preview-props") or "").split(","):
+        if not prop:
+            continue
+        kind = prop.split("_", 1)[1]
+        shown = BOUQUETS.get(kind, []) if prop.startswith("vase_") else BEAR_PARTS + OUTFITS.get(kind, [])
+        for o in shown + list(o.parent for o in shown if o.parent):
+            o.hide_render = False
+    render_still(os.path.join(OUT, f"preview_{MODE}.png"))
     print("RENDERED", MODE, RES)

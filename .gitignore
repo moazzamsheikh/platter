@@ -10,3 +10,5 @@ render/out/
 Room/
 legacy/
 build-universal/
+__pycache__/
+Room-*/

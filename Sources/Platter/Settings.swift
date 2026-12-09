@@ -52,6 +52,75 @@ enum SourcePreference: String, CaseIterable {
     }
 }
 
+/// Which room the turntable is in.
+enum RoomStyle: String, CaseIterable {
+    case studio, den, garden
+
+    var title: String {
+        switch self {
+        case .studio: "Studio"
+        case .den: "Vintage Den"
+        case .garden: "Garden Studio"
+        }
+    }
+
+    /// The turntable that suits the room (picked when you switch rooms).
+    var turntable: TurntableStyle {
+        switch self {
+        case .studio: .modern
+        case .den: .vintage
+        case .garden: .suitcase
+        }
+    }
+
+    /// Butterflies drift in through the garden window.
+    var butterflies: Bool { self == .garden }
+}
+
+/// Which turntable sits on the cabinet.
+enum TurntableStyle: String, CaseIterable {
+    case modern, suitcase, vintage
+
+    var title: String {
+        switch self {
+        case .modern: "Modern"
+        case .suitcase: "Suitcase Player"
+        case .vintage: "Vintage Deck"
+        }
+    }
+}
+
+/// Flowers in the vase on the cabinet.
+enum Flowers: String, CaseIterable {
+    case none, sunflower, tulip, lily, rose
+
+    var title: String {
+        switch self {
+        case .none: "Empty Vase"
+        case .sunflower: "Sunflowers"
+        case .tulip: "Tulips"
+        case .lily: "Lilies"
+        case .rose: "Roses"
+        }
+    }
+}
+
+/// The plush bear next to the turntable, and what it wears.
+enum CompanionOutfit: String, CaseIterable {
+    case off, none, headphones, beanie, bowtie, sunglasses
+
+    var title: String {
+        switch self {
+        case .off: "No Bear"
+        case .none: "Just the Bear"
+        case .headphones: "Headphones"
+        case .beanie: "Beanie & Scarf"
+        case .bowtie: "Bow Tie"
+        case .sunglasses: "Sunglasses"
+        }
+    }
+}
+
 enum SceneMode: String, CaseIterable {
     case room, widget
 
@@ -83,6 +152,12 @@ final class Settings: ObservableObject {
     @Published var roomSmooth: Bool { didSet { store.set(roomSmooth, forKey: "roomSmooth") } }
     @Published var roomCaption: Bool { didSet { store.set(roomCaption, forKey: "roomCaption") } }
     @Published var roomMood: RoomMood { didSet { store.set(roomMood.rawValue, forKey: "roomMood") } }
+    @Published var lampOn: Bool { didSet { store.set(lampOn, forKey: "lampOn") } }
+    @Published var room: RoomStyle { didSet { store.set(room.rawValue, forKey: "room") } }
+    @Published var butterflies: Bool { didSet { store.set(butterflies, forKey: "butterflies") } }
+    @Published var turntable: TurntableStyle { didSet { store.set(turntable.rawValue, forKey: "turntable") } }
+    @Published var flowers: Flowers { didSet { store.set(flowers.rawValue, forKey: "flowers") } }
+    @Published var outfit: CompanionOutfit { didSet { store.set(outfit.rawValue, forKey: "outfit") } }
 
     init(store: UserDefaults = .standard) {
         self.store = store
@@ -99,6 +174,12 @@ final class Settings: ObservableObject {
         roomSmooth = store.bool(forKey: "roomSmooth")
         roomCaption = store.object(forKey: "roomCaption") as? Bool ?? true
         roomMood = RoomMood(rawValue: store.string(forKey: "roomMood") ?? "") ?? .vivid
+        lampOn = store.object(forKey: "lampOn") as? Bool ?? true
+        room = RoomStyle(rawValue: store.string(forKey: "room") ?? "") ?? .studio
+        butterflies = store.object(forKey: "butterflies") as? Bool ?? true
+        turntable = TurntableStyle(rawValue: store.string(forKey: "turntable") ?? "") ?? .modern
+        flowers = Flowers(rawValue: store.string(forKey: "flowers") ?? "") ?? .sunflower
+        outfit = CompanionOutfit(rawValue: store.string(forKey: "outfit") ?? "") ?? .headphones
     }
 
     var savedTopLeft: CGPoint? {

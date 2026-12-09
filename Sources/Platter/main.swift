@@ -203,7 +203,8 @@ enum RoomPreview {
 
     /// Composites the packed room (PLATTER_ROOM or the usual places) with sample albums.
     static func render(to path: String, lighting: String) {
-        guard let device = MTLCreateSystemDefaultDevice(), let folder = PlateAssets.locate(),
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let folder = PlateAssets.locate(room: ProcessInfo.processInfo.environment["ROOM"] ?? "studio"),
               let assets = PlateAssets(folder: folder, device: device) else {
             FileHandle.standardError.write("room images not found\n".data(using: .utf8)!); exit(1)
         }
@@ -231,10 +232,48 @@ enum RoomPreview {
         let mood = RoomMood(rawValue: ProcessInfo.processInfo.environment["MOOD"] ?? "") ?? .off
         renderer.setMood(AlbumMood.mood(for: now, setting: mood), animated: false)
         renderer.labelAngle = { Double(ProcessInfo.processInfo.environment["ANGLE"] ?? "") ?? 0 }
+        // ARM: "rest", a song position 0...1, or "yaw:<degrees>"; LIFT: degrees. ZOOM=1 for the close-up.
+        let env = ProcessInfo.processInfo.environment
+        if let style = env["TURNTABLE"] { renderer.setTurntable(style) }
+        if let lid = env["LID"].flatMap(Double.init) { renderer.lidAngle = { lid } }
+        if let rig = assets.rig {
+            let arm = env["ARM"] ?? "0.3"
+            let yaw = arm == "rest" ? rig.rest
+                : arm.hasPrefix("yaw:") ? Double(arm.dropFirst(4)) ?? rig.rest
+                : rig.yaw(forProgress: Double(arm) ?? 0.3)
+            let lift = Double(env["LIFT"] ?? "") ?? 0
+            renderer.armPose = { (yaw, lift) }
+        }
+        renderer.setZoomed(env["ZOOM"] == "1", animated: false)
+        // FLOWERS=sunflower|tulip|lily|rose|none, OUTFIT=none|headphones|beanie|bowtie|sunglasses|off, BEAR=<mood>
+        var overlays: [String] = []
+        let flowers = env["FLOWERS"] ?? "sunflower"
+        if flowers != "none" { overlays.append("vase_\(flowers)") }
+        let outfit = env["OUTFIT"] ?? "headphones"
+        if outfit != "off" { overlays.append("bear_\(outfit)") }
+        assets.setOverlays(overlays)
+        let bearMood = BearMood(rawValue: env["BEAR"] ?? "") ?? BearMood.forSong(cover: now, trackID: "x", playing: true, pausedFor: 0, hour: 12)
+        renderer.setSlot(Slot.bearFace, pixels: BearArt.face(bearMood))
+        renderer.setSlot(Slot.bearMuzzle, pixels: BearArt.muzzle(bearMood))
+        // BUTTERFLIES=1: a few butterflies posed on the flowers, the lamp and in the air (garden room).
+        let flock = ButterflyFlock()
+        if env["BUTTERFLIES"] == "1" {
+            flock.setScene(assets: assets, room: .garden, enabled: true)
+            var keys: Set<String> = ["lamp", "stack", "stand", "shelf", "tt_\(assets.turntableStyle ?? "modern")"]
+            if flowers != "none" { keys.insert("vase_\(flowers)") }
+            flock.activeKeys = keys
+            flock.mode = mode
+            flock.poseForSnapshot()
+            if env["DEBUG"] == "1" { print(flock.debugDescription) }
+            renderer.setSpriteArt(ButterflyFlock.art(), size: ButterflyFlock.artSize)
+            renderer.spriteVertices = { MainActor.assumeIsolated { flock.vertices() } }
+        }
         let w = Int(ProcessInfo.processInfo.environment["W"] ?? "") ?? assets.meta.width
         let h = Int(ProcessInfo.processInfo.environment["H"] ?? "") ?? assets.meta.height
+        let jpeg = path.hasSuffix(".jpg")
         guard let img = renderer.snapshot(width: w, height: h),
-              let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { exit(1) }
+              let png = NSBitmapImageRep(cgImage: img).representation(using: jpeg ? .jpeg : .png,
+                                                                     properties: jpeg ? [.compressionFactor: 0.86] : [:]) else { exit(1) }
         try! png.write(to: URL(fileURLWithPath: path))
     }
 }
